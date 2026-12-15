@@ -1,8 +1,6 @@
 //! iOS: the game in this app's own process (one process an app). The game is xi-on-anything's host
-//! and the player's own translated install as one library, XIGame.dylib, which this app never ships:
-//! either the app makes it on the phone (ios_build.rs: the kit's compiler, translator and signature)
-//! into its data folder, or a Mac made it (xi-on-anything's tools/build_ios.py kit) and Sideloadly
-//! injected it. Play calls its xi_ios_play (platforms/ios/ios_main.c) on the main thread, where it runs
+//! and one game build's translation as one library. The app carries one per game build in its
+//! Frameworks, XIGame-<build>.dylib, which Sideloadly signs with the rest of the app. Play calls its xi_ios_play (platforms/ios/ios_main.c) on the main thread, where it runs
 //! until the game ends, SDL pumping the run loop as it goes, and the launcher's view comes back after.
 
 use std::ffi::{c_char, c_int, CString};
@@ -11,9 +9,16 @@ use tauri::{AppHandle, Emitter, Manager};
 
 type Play = unsafe extern "C" fn(c_int, *mut *mut c_char) -> c_int;
 
-/// The game library the phone makes: <data>/game/XIGame.dylib.
-pub fn built_library(app: &AppHandle) -> Option<PathBuf> {
-    app.path().app_data_dir().ok().map(|d| d.join("game").join("XIGame.dylib"))
+/// The app's game library for the install at `game`: Frameworks/XIGame-<build>.dylib.
+fn library_for(game: &str) -> Result<PathBuf, String> {
+    let build = crate::gamever::host64_build(Path::new(game))?.ok_or("This version of the game can't be played with the app yet.")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let lib = exe.parent().unwrap_or(Path::new(".")).join("Frameworks").join(format!("XIGame-{build}.dylib"));
+    if lib.is_file() {
+        Ok(lib)
+    } else {
+        Err(format!("This app has no game for game version {build}."))
+    }
 }
 
 fn lookup(handle: *mut libc::c_void) -> Option<Play> {
@@ -55,11 +60,14 @@ fn library_of(play: Play) -> Option<PathBuf> {
 /// a Mac made, put in the app's Frameworks) loaded now; after a first run, a fresh copy of it.
 fn play_fn(paths: &[PathBuf]) -> Result<Play, String> {
     let runs = RUNS.load(std::sync::atomic::Ordering::SeqCst);
+    // a fresh copy each run, as dyld opens a path once: this account's library first, as it may be
+    // on another game build than the last run
     if runs > 0 {
-        let first = lookup(libc::RTLD_DEFAULT)
-            .or_else(|| LAST.lock().ok().and_then(|l| *l))
-            .and_then(library_of)
-            .or_else(|| paths.iter().find(|p| p.is_file()).cloned())
+        let first = paths
+            .iter()
+            .find(|p| p.is_file())
+            .cloned()
+            .or_else(|| lookup(libc::RTLD_DEFAULT).or_else(|| LAST.lock().ok().and_then(|l| *l)).and_then(library_of))
             .ok_or("The game library is gone.")?;
         let copy = std::env::temp_dir().join(format!("XIGame-{}-{runs}.dylib", std::process::id()));
         let _ = std::fs::remove_file(&copy);
@@ -79,22 +87,12 @@ fn play_fn(paths: &[PathBuf]) -> Result<Play, String> {
             Err(e) => why = e,
         }
     }
-    Err(if why.is_empty() { "The game isn't built yet.".into() } else { format!("The game library didn't load ({why}).") })
-}
-
-/// Where a game library may be: the phone's own build, then one shipped in the app's Frameworks.
-pub fn candidates(app: &AppHandle) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> = built_library(app).into_iter().collect();
-    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        v.push(exe.join("Frameworks").join("XIGame.dylib"));
-    }
-    v
+    Err(if why.is_empty() { "The app has no game library.".into() } else { format!("The game library didn't load ({why}).") })
 }
 
 /// Starts the game with `args` (after the app's own defaults) and `env` (its sign-in), returning at
-/// once. A game library already here (in the process, the phone's own build, a Mac's in Frameworks)
-/// plays; else the phone makes one first (ios_build.rs, minutes the first time, its progress as
-/// game-build-progress). The game runs on the main thread; game-exited (its exit code) says when it
+/// once. It plays the app's library for the install's game build (library_for). The game runs on the
+/// main thread; game-exited (its exit code) says when it
 /// ended, and game-state an error before it started.
 pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, String)]) -> Result<(), String> {
     // argv[0] the app's own path, and the base registry (the game's defaults, gamepad map included)
@@ -111,15 +109,19 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
     let app2 = app.clone();
     let game = game.to_string();
     std::thread::spawn(move || {
-        // a library made on a Mac (in the process, or in Frameworks) plays as it is; else the phone's own
-        let mac = loaded() || candidates(&app2).iter().skip(1).any(|p| p.is_file());
-        if !mac && RUNS.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-            if let Err(e) = crate::ios_build::ensure(&app2, &game) {
-                let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
-                return;
+        // a game linked into the app itself (a developer's build) plays as it is
+        let paths = if loaded() {
+            Vec::new()
+        } else {
+            match library_for(&game) {
+                Ok(lib) => vec![lib],
+                Err(e) => {
+                    let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
+                    return;
+                }
             }
-        }
-        let play = match play_fn(&candidates(&app2)) {
+        };
+        let play = match play_fn(&paths) {
             Ok(p) => p,
             Err(e) => {
                 let _ = app2.emit("game-state", serde_json::json!({ "state": "error", "message": e }));
@@ -128,10 +130,10 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
         };
         let _ = app2.emit("game-state", serde_json::json!({ "state": "playing", "message": "" }));
         let app3 = app2.clone();
-        // on the main queue itself, not in tao's run_on_main_thread: the game runs for as long as it is
+        // from a run loop timer, not in tao's run_on_main_thread: the game runs for as long as it is
         // played, pumping the run loop, and tao panics at an event (a window losing focus) that comes
         // while one of its own callbacks is still running
-        main_queue(move || {
+        on_main(move || {
             for (k, v) in &env {
                 std::env::set_var(k, v);
             }
@@ -150,20 +152,55 @@ pub fn start(app: &AppHandle, game: &str, args: &[String], env: &[(String, Strin
     Ok(())
 }
 
-/// `f` on the main thread, from GCD's main queue.
-fn main_queue(f: impl FnOnce() + Send + 'static) {
+/// `f` on the main thread, from a one-shot timer on the main run loop, as SDL's own app starts its
+/// main. Not from GCD's main queue: that queue is serial, so while the game ran in one of its blocks
+/// nothing else queued there could run, UIKit's touch delivery included.
+fn on_main(f: impl FnOnce() + Send + 'static) {
+    use std::ffi::c_void;
     #[repr(C)]
-    struct Queue([u8; 0]);
-    extern "C" {
-        static _dispatch_main_q: Queue;
-        fn dispatch_async_f(queue: *const Queue, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+    struct TimerContext {
+        version: isize,
+        info: *mut c_void,
+        retain: *const c_void,
+        release: *const c_void,
+        copy_description: *const c_void,
     }
-    extern "C" fn trampoline(ctx: *mut std::ffi::c_void) {
-        let f = unsafe { Box::from_raw(ctx as *mut Box<dyn FnOnce() + Send>) };
+    extern "C" {
+        static kCFRunLoopCommonModes: *const c_void;
+        fn CFRunLoopGetMain() -> *mut c_void;
+        fn CFAbsoluteTimeGetCurrent() -> f64;
+        fn CFRunLoopTimerCreate(
+            allocator: *const c_void,
+            fire_date: f64,
+            interval: f64,
+            flags: usize,
+            order: isize,
+            callout: extern "C" fn(*mut c_void, *mut c_void),
+            context: *mut TimerContext,
+        ) -> *mut c_void;
+        fn CFRunLoopAddTimer(rl: *mut c_void, timer: *mut c_void, mode: *const c_void);
+        fn CFRunLoopWakeUp(rl: *mut c_void);
+        fn CFRelease(cf: *const c_void);
+    }
+    extern "C" fn fire(_timer: *mut c_void, info: *mut c_void) {
+        let f = unsafe { Box::from_raw(info as *mut Box<dyn FnOnce() + Send>) };
         f();
     }
     let boxed: Box<Box<dyn FnOnce() + Send>> = Box::new(Box::new(f));
-    unsafe { dispatch_async_f(&_dispatch_main_q, Box::into_raw(boxed) as *mut std::ffi::c_void, trampoline) };
+    let mut ctx = TimerContext {
+        version: 0,
+        info: Box::into_raw(boxed) as *mut c_void,
+        retain: std::ptr::null(),
+        release: std::ptr::null(),
+        copy_description: std::ptr::null(),
+    };
+    unsafe {
+        let timer = CFRunLoopTimerCreate(std::ptr::null(), CFAbsoluteTimeGetCurrent(), 0.0, 0, 0, fire, &mut ctx);
+        let main = CFRunLoopGetMain();
+        CFRunLoopAddTimer(main, timer, kCFRunLoopCommonModes);
+        CFRelease(timer);
+        CFRunLoopWakeUp(main);
+    }
 }
 
 // --- updates and notifications ---------------------------------------------------------------------

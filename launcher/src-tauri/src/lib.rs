@@ -17,8 +17,6 @@ mod gamefiles;
 mod gfx;
 mod installer;
 #[cfg(target_os = "ios")]
-mod ios_build;
-#[cfg(target_os = "ios")]
 mod ios_game;
 mod installs;
 mod lsb;
@@ -159,8 +157,8 @@ fn stored_password(passwords: &Passwords, key: &str) -> Option<String> {
 
 /// host64 when the configuration names none: in the app bundle as its own app (macOS:
 /// Contents/Helpers/FINAL FANTASY XI.app, so the game has its own Dock icon and name), beside the
-/// launcher (Windows, or a plain build), else the client the launcher installs (installer.rs: the
-/// app in /Applications, or the sources' build).
+/// launcher (Windows, or a plain build), else none: the launcher runs the client it carries for the
+/// install (installer.rs).
 fn default_host() -> PathBuf {
     let name = if cfg!(windows) { "host64.exe" } else { "host64" };
     let mut candidates = Vec::new();
@@ -350,29 +348,11 @@ fn install_info_now(game_path: String) -> InstallInfo {
         return InstallInfo { found: false, version: String::new(), supported: false, build: String::new(), plays: String::new() };
     }
     let sha = gamever::ffximain_sha256(game).unwrap_or_default();
-    // Android: a build the APK's metadata knows (the phone makes the game for it); elsewhere any
-    // build host64 knows (it is rebuilt for the install's)
-    #[cfg(target_os = "android")]
-    let (supported, plays) = {
-        let builds = android_game::playable_builds();
-        match builds.iter().find(|(_, want)| *want == sha) {
-            Some((label, _)) => (true, label.clone()),
-            None => (false, builds.last().map(|(label, _)| label.clone()).unwrap_or_default()),
-        }
+    // a build host64 knows: the game is downloaded for it (installer.rs)
+    let (supported, plays) = match gamever::host64_build(game).ok().flatten() {
+        Some(label) => (true, label),
+        None => (false, gamever::newest_build().unwrap_or_default()),
     };
-    // iOS: the same, from the kit's metadata in the app (ios_build.rs)
-    #[cfg(target_os = "ios")]
-    let (supported, plays) = {
-        let builds = ios_build::playable_builds();
-        match builds.iter().find(|(_, want)| *want == sha) {
-            Some((label, _)) => (true, label.clone()),
-            // an app without the kit plays only what a Mac made for it: any build
-            None if builds.is_empty() => (true, String::new()),
-            None => (false, builds.last().map(|(label, _)| label.clone()).unwrap_or_default()),
-        }
-    };
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    let (supported, plays) = (gamever::host64_version(game).ok().flatten().is_some(), String::new());
     InstallInfo {
         found: true,
         version: gamever::installed_version(game).unwrap_or_else(|| "unknown".into()),
@@ -428,25 +408,12 @@ async fn login(
     Ok(LoggedIn { saved, message })
 }
 
-/// Whether the recompiled client is built for an account's install (installer.rs).
-/// Async: it may ask GitHub for main's runtime.json.
+/// Whether the launcher carries the recompiled client for an account's install (installer.rs).
 #[tauri::command]
 async fn client_status(game_path: String) -> Result<installer::Status, String> {
     tauri::async_runtime::spawn_blocking(move || installer::status(std::path::Path::new(&game_path)))
         .await
         .map_err(|e| e.to_string())
-}
-
-/// Builds (or rebuilds) the recompiled client for an account's install. Progress goes out as
-/// install-progress; returns where host64 is.
-#[tauri::command]
-async fn install_client(app: AppHandle, account_id: String) -> Result<String, String> {
-    let cfg = config::load(&config_dir(&app)?);
-    let account = find_account(&cfg, &account_id)?;
-    let host = tauri::async_runtime::spawn_blocking(move || game::install_client(&app, &cfg, &account))
-        .await
-        .map_err(|e| e.to_string())??;
-    Ok(host.to_string_lossy().into_owned())
 }
 
 /// Where the game's own files go when the launcher installs them, and where a download goes.
@@ -533,8 +500,7 @@ async fn install_from_url(app: AppHandle, id: String, url: String) -> Result<Str
     {
         android_game::install_stopped();
         match &result {
-            Ok(Ok(g)) if g.update_error.is_none() => android_game::notify_done("FINAL FANTASY XI install complete", "The game is ready to play."),
-            Ok(Ok(_)) => android_game::notify_done("FINAL FANTASY XI install complete", "The update after it did not finish."),
+            Ok(Ok(_)) => android_game::notify_done("FINAL FANTASY XI install complete", "The game is ready to play."),
             Ok(Err(e)) if e.as_str() != gamefiles::STOPPED => android_game::notify_done("The install did not finish", e),
             _ => {}
         }
@@ -566,18 +532,6 @@ fn install_from_device(id: String) -> Result<(), String> {
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     Err("Copying from a picked folder is for phones.".into())
-}
-
-/// iOS: the development certificate the phone signs the game with (ios_build.rs).
-#[tauri::command]
-fn signing_status(app: AppHandle) -> serde_json::Value {
-    #[cfg(target_os = "ios")]
-    return serde_json::to_value(ios_build::signing_status(&app)).unwrap_or_default();
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
-        serde_json::json!({ "not_needed": true })
-    }
 }
 
 /// iOS: a long job (an install, making the game) kept running while it lives (folder_copy.m's
@@ -638,29 +592,6 @@ async fn pick_file(extension: Option<String>) -> Result<Option<String>, String> 
     }
 }
 
-/// iOS: keeps the .p12 at `path` (picked in Files) and its password, once they open.
-#[tauri::command]
-fn signing_import(app: AppHandle, path: String, password: String) -> Result<serde_json::Value, String> {
-    #[cfg(target_os = "ios")]
-    return ios_build::signing_import(&app, &path, &password).map(|s| serde_json::to_value(s).unwrap_or_default());
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = (app, path, password);
-        Err("Signing is for iPhone and iPad.".into())
-    }
-}
-
-#[tauri::command]
-fn signing_remove(app: AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    return ios_build::signing_remove(&app);
-    #[cfg(not(target_os = "ios"))]
-    {
-        let _ = app;
-        Ok(())
-    }
-}
-
 /// A line for launcher.log in the data folder: what the window showed as an error, kept for a device
 /// whose screen no one is looking at (and a player's report).
 #[tauri::command]
@@ -691,20 +622,6 @@ async fn bug_send(app: AppHandle, what: String, contact: String, with_files: boo
 #[tauri::command]
 fn autoplay() -> Option<String> {
     std::env::var("XI_AUTOPLAY_PASSWORD").ok()
-}
-
-/// iOS: forgets the game the phone made, so the next Play makes it again.
-#[tauri::command]
-fn game_build_clear(app: AppHandle) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    {
-        let dir = ios_build::work_dir(&app)?;
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        }
-    }
-    let _ = app;
-    Ok(())
 }
 
 /// How the copy from a picked folder goes: { state: picking | copying | done | cancelled | failed,
@@ -1250,17 +1167,12 @@ pub fn run() {
             install_info,
             list_overlays,
             client_status,
-            install_client,
             game_files_defaults,
             install_game,
             install_remove,
             install_locate,
             install_from_url,
             install_from_device,
-            signing_status,
-            signing_import,
-            signing_remove,
-            game_build_clear,
             autoplay,
             pick_file,
             ui_log,
@@ -1310,6 +1222,9 @@ pub fn run() {
             android_send_account
         ])
         .setup(|app| {
+            if let Ok(resources) = app.path().resource_dir() {
+                installer::set_games_dir(&resources);
+            }
             // the account provider, if one is linked in (provider.rs)
             let dir = |d: Result<PathBuf, tauri::Error>| d.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
             provider::start(

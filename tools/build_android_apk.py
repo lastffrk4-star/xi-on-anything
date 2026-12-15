@@ -11,6 +11,10 @@ the library's build-config.json. versionName is runtime.json's version and
 versionCode is the game build's digits (20261102). The launcher reads these
 back from a phone.
 
+--games <dir> adds each game build's libgame.so from tools/prebuilt_game.py's
+archives there, as libgame_<build>.so. A host built with --split-game adds its
+own libgame.so the same way. GameActivity loads the one for the install.
+
 --keystore signs it with the player's own key (password in
 XI_ANDROID_KEYSTORE_PASS). Every later update must use the same key, or
 Android refuses it. Without --keystore, a test key made once in the
@@ -26,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import zipfile
 
@@ -76,14 +81,51 @@ def version():
     return (int(digits) if digits.isdigit() else 1), info['version']
 
 
-def bundle(directory, to, minimum_api):
+def game_libraries(directory, games):
+    """{APK library name: path}: each game build's libgame.so.
+
+    From tools/prebuilt_game.py's archives in `games`, unpacked into
+    <directory>/games, and this build's own (--split-game).
+    """
+    found = {}
+    if (directory / 'libgame.so').is_file():
+        build = buildinfo.runtime()['build']
+        if not build:
+            raise RuntimeError('libgame.so present but no game build chosen: '
+                               'run tools/prepare.py first')
+        found[build] = directory / 'libgame.so'
+    if games:
+        archives = sorted(games.glob('xi-game-*-android-arm64.tar.gz'))
+        if not archives:
+            raise RuntimeError(f'no Android game archives in {games}')
+        unpacked = directory / 'games'
+        shutil.rmtree(unpacked, ignore_errors=True)
+        for archive in archives:
+            with tarfile.open(archive) as t:
+                info = t.extractfile('game.json')
+                library = t.extractfile('libgame.so')
+                if info is None or library is None:
+                    raise RuntimeError(
+                        f'{archive}: no game.json or libgame.so in it')
+                label = json.load(info)['build']
+                if label not in buildinfo.known():
+                    raise RuntimeError(f'{archive}: unknown build {label}')
+                lib = unpacked / label / 'libgame.so'
+                lib.parent.mkdir(parents=True)
+                with open(lib, 'wb') as f:
+                    shutil.copyfileobj(library, f)
+            found[label] = lib
+    return {f"libgame_{label.replace('-', '_')}.so": lib
+            for label, lib in sorted(found.items())}
+
+
+def bundle(directory, to, minimum_api, games):
     """Bundles the game for an app with its own build (the Gradle launcher).
 
     - Java: SDL's and platforms/android/'s (GameActivity, BuildActivity).
-    - Libraries: libmain.so without debug info, libSDL3.so, and with
-      --split-game the phone's compiler and Python.
-    - Assets: with --split-game, the kit, the translator and its Python
-      library. The app brings ffxi.reg.
+    - Libraries: libmain.so without debug info, libSDL3.so, and each game
+      build's libgame_<build>.so (game_libraries).
+    - Assets: none. The app brings ffxi.reg.
 
     The app's manifest declares GameActivity and BuildActivity. bundle.json
     describes the bundle.
@@ -97,15 +139,10 @@ def bundle(directory, to, minimum_api):
     shutil.copyfile(CACHE / 'sdl-build/libSDL3.so', libs / 'libSDL3.so')
     shutil.copyfile(directory / 'libmain.so', libs / 'libmain.so')
     run([TC / 'llvm-strip', '--strip-debug', libs / 'libmain.so'])
-    for extra in ('lib_llvm.so', 'lib_python.so', 'libpython3.14.so'):
-        if (directory / extra).is_file():
-            shutil.copyfile(directory / extra, libs / extra)
+    for name, lib in game_libraries(directory, games).items():
+        shutil.copyfile(lib, libs / name)
     # the base registry is the app's own asset (the launcher bundles its copy, ffxi.reg)
-    assets = to / 'assets'
-    assets.mkdir()
-    for part in ('kit', 'phone', 'pyhome'):
-        if (directory / part).is_dir():
-            shutil.copytree(directory / part, assets / part)
+    (to / 'assets').mkdir()
     code, name = version()
     (to / 'bundle.json').write_text(
         json.dumps({'version_code': code, 'version_name': name, 'minimum_api': minimum_api}, indent=1) + '\n'
@@ -129,11 +166,14 @@ def main():
         help='instead of an APK, the game\'s part of one for another app to build in (the launcher\'s '
         'Android project): java/, jniLibs/arm64-v8a/, assets/ and bundle.json in this folder',
     )
+    parser.add_argument(
+        '--games', type=Path,
+        help="tools/prebuilt_game.py's Android archives, one per game build")
     args = parser.parse_args()
     directory = args.build_dir.resolve()
     minimum_api, actual = build_metadata(directory)
     if args.bundle:
-        return bundle(directory, args.bundle.resolve(), minimum_api)
+        return bundle(directory, args.bundle.resolve(), minimum_api, args.games)
     intermediates = directory / 'apk'
     intermediates.mkdir(parents=True, exist_ok=True)
     # javac leaves removed/renamed classes behind when its output directory is reused.
@@ -192,11 +232,6 @@ def main():
         assets.mkdir()
         if (ROOT / 'assets' / 'ffxi.reg').is_file():
             shutil.copyfile(ROOT / 'assets' / 'ffxi.reg', assets / 'ffxi.reg')
-        # a host built with --split-game: what the phone translates and builds the game with
-        # (BuildActivity): the compiler's kit, the translator and its metadata, and its Python
-        for part in ('kit', 'phone', 'pyhome'):
-            if (directory / part).is_dir():
-                shutil.copytree(directory / part, assets / part)
         run(
             [
                 BT / 'aapt',
@@ -229,10 +264,8 @@ def main():
             archive.write(dex / 'classes.dex', 'classes.dex')
             archive.write(CACHE / 'sdl-build/libSDL3.so', 'lib/arm64-v8a/libSDL3.so')
             archive.write(library, 'lib/arm64-v8a/libmain.so')
-            # a host built with --split-game: the compiler the phone builds libgame.so with (BuildActivity)
-            for extra in ('lib_llvm.so', 'lib_python.so', 'libpython3.14.so'):
-                if (directory / extra).is_file():
-                    archive.write(directory / extra, 'lib/arm64-v8a/' + extra)
+            for name, lib in game_libraries(directory, args.games).items():
+                archive.write(lib, 'lib/arm64-v8a/' + name)
 
         if args.keystore:
             if not args.keystore.is_file() or 'XI_ANDROID_KEYSTORE_PASS' not in os.environ:

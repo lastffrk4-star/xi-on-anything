@@ -1,0 +1,127 @@
+# Builds the game for players (tools/prebuilt_game.py): one job per platform, each building every
+# game build in xi-game-dlls, kept as artifacts (game-<platform>). The launcher's release
+# (launcher-release.yml calls this) puts each platform's set in its launcher, the phone apps
+# included: the launchers carry every game build and download none.
+#
+# The game's DLLs come from the private repository ff-on-anything/xi-game-dlls, one folder per
+# build label (<label>/FFXiMain.dll and FFXi.dll). GAME_DLLS_KEY is its read-only deploy key.
+name: game-libs
+
+on:
+  workflow_call:
+  push:
+    paths: [.github/workflows/game-libs.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Windows: the toolchain launcher-windows-toolchain.yml publishes
+env:
+  WIN_TOOLCHAIN: https://github.com/ff-on-anything/xi-on-anything/releases/download/win-toolchain-2b53c93af598/xi-win-toolchain-2b53c93af598.tar.gz
+  WIN_TOOLCHAIN_SHA256: 3941069a7cf85d4f7ee3472d09c6e0220a52ad9ecfe87eb6c6813f83375f292b
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - platform: windows-x64
+            runner: windows-latest
+          # macOS and iOS in one job: GitHub's Mac runners are the scarce ones
+          - platform: apple
+            platforms: macos-arm64 ios-arm64
+            runner: macos-15
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            zig: x86_64
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+            zig: aarch64
+          - platform: android-arm64
+            runner: ubuntu-24.04
+    name: ${{ matrix.target.platform }}
+    runs-on: ${{ matrix.target.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ff-on-anything/xi-game-dlls
+          ssh-key: ${{ secrets.GAME_DLLS_KEY }}
+          path: game-dlls
+      # only the builds recomp/meta/builds.json knows
+      - name: Game builds
+        run: |
+          rm -rf game-dlls/.git
+          for d in game-dlls/*/; do
+            label="$(basename "$d")"
+            jq -e --arg l "$label" '.builds | has($l)' recomp/meta/builds.json >/dev/null ||
+              { echo "::warning::$label is not in recomp/meta/builds.json: left out"; rm -rf "$d"; }
+          done
+          ls game-dlls
+
+      # Windows: llvm-mingw, SDL3 and a Python carrying the translator's packages
+      - name: Windows toolchain
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/tc.tar.gz" "$WIN_TOOLCHAIN"
+          echo "$WIN_TOOLCHAIN_SHA256  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
+          # a relative path: Git's tar takes the D: of an absolute one for a remote host
+          mkdir -p /c/tc && cd "$RUNNER_TEMP" && tar xzf tc.tar.gz -C /c/tc
+          echo "LLVM_MINGW=C:/tc/llvm-mingw" >> "$GITHUB_ENV"
+          echo "SDL3_DIR=C:/tc/sdl3" >> "$GITHUB_ENV"
+          echo "PY=C:/tc/python/python.exe" >> "$GITHUB_ENV"
+
+      # Linux: the kit, built as linux-kit.yml does, then linked with zig as the launcher did
+      - name: Linux tools and kit
+        if: startsWith(matrix.target.platform, 'linux')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxfixes-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libegl-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev \
+            libvulkan-dev
+          curl -fsSL https://ziglang.org/download/0.14.1/zig-${{ matrix.target.zig }}-linux-0.14.1.tar.xz | sudo tar xJ -C /opt
+          sudo ln -s /opt/zig-${{ matrix.target.zig }}-linux-0.14.1/zig /usr/local/bin/zig
+          python3 -m pip install --break-system-packages capstone pefile
+          platforms/linux/kit.sh
+          echo "XI_CC=zig cc -target ${{ matrix.target.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "XI_CXX=zig c++ -target ${{ matrix.target.zig }}-linux-gnu.2.35" >> "$GITHUB_ENV"
+          echo "KIT_ARGS=--kit build/kit" >> "$GITHUB_ENV"
+
+      # Android: the NDK and the libraries the APK's libmain.so is built with (launcher-release.yml)
+      - name: Android NDK and libraries
+        if: matrix.target.platform == 'android-arm64'
+        run: |
+          NDK=27.0.12077973
+          sudo apt-get install -y ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK" >> "$GITHUB_ENV"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          python3 tools/android_deps.py
+
+      - name: The translator's Python packages
+        if: runner.os == 'macOS' || matrix.target.platform == 'android-arm64'
+        run: python3 -m pip install --break-system-packages capstone pefile
+
+      - name: Build
+        run: |
+          for p in ${{ matrix.target.platforms || matrix.target.platform }}; do
+            "${PY:-python3}" tools/prebuilt_game.py build --dlls game-dlls --platform "$p" --out dist $KIT_ARGS
+          done
+          ls -l dist
+          rm -rf game-dlls
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-${{ matrix.target.platform }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
+

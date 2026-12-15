@@ -370,18 +370,30 @@ public final class GameActivity extends SDLActivity {
         return new String[] {"SDL3", "main"};
     }
 
-    /* SDL finds SDL_main with dlsym in this library and the ones it needs. host/android_main.c names
-     * the game build's addresses, so a phone-built game has it in libgame.so (which needs libmain.so). */
-    @Override
-    protected String getMainSharedObject() {
-        File game = BuildActivity.gameLibrary(getFilesDir());
-        return game.isFile() ? game.getAbsolutePath() : super.getMainSharedObject();
+    /* The game build the launcher names (EXTRA_BUILD, a label such as 2026-12-03). */
+    public static final String EXTRA_BUILD = "com.rubymatrix.xionanything.BUILD";
+
+    /* That build's game, one of the APK's libgame_<build>.so (tools/build_android_apk.py), or null. */
+    private File gameLibrary() {
+        String build = getIntent().getStringExtra(EXTRA_BUILD);
+        if (build == null || build.isEmpty())
+            return null;
+        File lib = new File(getApplicationInfo().nativeLibraryDir, "libgame_" + build.replace('-', '_') + ".so");
+        return lib.isFile() ? lib : null;
     }
 
-    /* A game built on this phone (BuildActivity) is libgame.so in this app's files, and libmain.so
-     * (the host) is built without it. libgame.so needs libmain.so, whose game symbols it holds: loading
-     * libgame.so first loads libmain.so as its dependency, in one group, so each resolves the other's.
-     * SDL's own load of libmain.so then finds it loaded. Without libgame.so, libmain.so has the game. */
+    /* SDL finds SDL_main with dlsym in this library and the ones it needs. host/android_main.c names
+     * the game build's addresses, so it is in libgame.so (which needs libmain.so). */
+    @Override
+    protected String getMainSharedObject() {
+        File game = gameLibrary();
+        return game != null ? game.getAbsolutePath() : super.getMainSharedObject();
+    }
+
+    /* libmain.so (the host) is built without the game. libgame.so needs libmain.so, whose game
+     * symbols it holds: loading libgame.so first loads libmain.so as its dependency, in one group, so
+     * each resolves the other's. SDL's own load of libmain.so then finds it loaded. An APK built with
+     * the game in libmain.so has no libgame.so. */
     @Override
     public void loadLibraries() {
         // The launcher's environment for the game (its sign-in: FFXI_PASSWORD,
@@ -399,9 +411,9 @@ public final class GameActivity extends SDLActivity {
                 }
             }
         }
-        File game = BuildActivity.gameLibrary(getFilesDir());
+        File game = gameLibrary();
         System.loadLibrary("SDL3");
-        if (game.isFile())
+        if (game != null)
             System.load(game.getAbsolutePath());
         System.loadLibrary("main");
     }

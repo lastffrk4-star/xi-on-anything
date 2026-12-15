@@ -216,9 +216,9 @@ fn check(paths: &Paths, account: &Account, host_given: bool) -> Result<(), Strin
     if account.game_path.is_empty() || !Path::new(&account.game_path).join("FFXiMain.dll").exists() {
         return Err("Set the account's FINAL FANTASY XI folder (the one with FFXiMain.dll).".into());
     }
-    // with no host64 of the player's own, a missing one is built first (ensure_client)
+    // with no host64 of the player's own, the launcher's own for the install (ensure_client)
     if !host_given && !paths.host.exists() && installer::status(Path::new(&account.game_path)).install_build.is_none() {
-        return Err(format!("host64 is not at {}, and this game build cannot be built yet.", paths.host.display()));
+        return Err("This version of the game can't be played with the launcher yet.".into());
     }
     if host_given && !paths.host.exists() {
         return Err(format!("host64 is not at {}. Build it, or change it in Game files.", paths.host.display()));
@@ -367,7 +367,7 @@ fn run(app: &AppHandle, running: &Running, cfg: &LauncherConfig, paths: &Paths, 
         }
     }
     // the recompiled client, built for this install's game build
-    let host = ensure_client(app, cfg, account)?.unwrap_or_else(|| paths.host.clone());
+    let host = ensure_client(cfg, account)?.unwrap_or_else(|| paths.host.clone());
     let extra = if account.is_lsb() { Extra::default() } else { prepare(account, installer::host_version(&host).as_deref(), false)? };
 
     let mut lsb_session = None;
@@ -490,7 +490,7 @@ pub fn login(app: &AppHandle, cfg: &LauncherConfig, req: &LaunchRequest) -> Resu
             return Err("The account has no server.".into());
         }
         if Path::new(&a.game_path).join("FFXiMain.dll").exists() {
-            ensure_client(app, cfg, a)?;
+            ensure_client(cfg, a)?;
         }
         state(app, "signing-in", format!("Signing in to {} as {}…", a.server, a.login));
         let session = lsb::sign_in(&a.server, a.auth_port, &a.login, &req.password, &req.otp)?;
@@ -513,7 +513,7 @@ pub fn login(app: &AppHandle, cfg: &LauncherConfig, req: &LaunchRequest) -> Resu
             return Err("Set the account's FINAL FANTASY XI folder (the one with FFXiMain.dll).".into());
         }
         // whether host64 can run what is installed, which asks no one
-        ensure_client(app, cfg, a)?;
+        ensure_client(cfg, a)?;
         let r = provider::call("signin", json!({ "account": a, "secrets": secrets(req) }))?;
         Ok(r["message"].as_str().unwrap_or("Signed in.").to_string())
     }
@@ -534,52 +534,19 @@ fn relay_line(account_id: &str, line: &str, answers: Arc<Mutex<std::process::Chi
     });
 }
 
-/// Builds (or rebuilds) the recompiled client for an account's install, reporting each step as
-/// install-progress and in the status line. Returns where host64 is.
-pub fn install_client(app: &AppHandle, cfg: &LauncherConfig, account: &Account) -> Result<PathBuf, String> {
-    let game = Path::new(&account.game_path);
-    if account.game_path.is_empty() || !game.join("FFXiMain.dll").exists() {
-        return Err("Set the account's FINAL FANTASY XI folder (the one with FFXiMain.dll).".into());
-    }
-    if gamever::host64_build(game)?.is_none() {
-        return Err(format!(
-            "This game build (FFXiMain.dll {}) is not one the client can be built for yet.",
-            &gamever::ffximain_sha256(game)?[..12]
-        ));
-    }
-    if installer::status(game).launcher_too_old {
-        return Err("The newest client needs a newer launcher: update the launcher first.".into());
-    }
-    let answers = installer::Answers {
-        server: if account.is_lsb() { account.server.clone() } else { String::new() },
-        resolution: (cfg.game.window_width, cfg.game.window_height),
-        window_mode: cfg.game.window_mode,
-        dats: account.dats.first().cloned(),
-    };
-    let mut report = |p: installer::Progress| {
-        state(app, "installing", format!("{} ({} of {})", p.label, p.step, p.steps));
-        let _ = app.emit("install-progress", p);
-    };
-    installer::install(game, &answers, &mut report)
-}
-
-/// The client for an account, built first when it is missing, made for another game build, or older
-/// than main's (runtime.json); a launcher too old to build main's keeps the client it has. None
+/// The client for an account: the one the launcher carries for the install's game build. None
 /// when the player names their own host64 (Game files › Advanced): that one is used as it is.
-fn ensure_client(app: &AppHandle, cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
-    // Android: the client is this app, and its game activity makes the game's code from the install
-    // the first time it runs (BuildActivity); iOS: the game is in this app (ios_game.rs), made on a
-    // Mac. So there is nothing to build here
+fn ensure_client(cfg: &LauncherConfig, account: &Account) -> Result<Option<PathBuf>, String> {
+    // Android and iOS: the game is in this app, one library per game build
     if !cfg.host_program.is_empty() || cfg!(any(target_os = "android", target_os = "ios")) {
         return Ok(None);
     }
-    // main's version as it is now, not as the window last saw it: a client older than it is rebuilt
-    let status = installer::status_with(Path::new(&account.game_path), installer::Fetch::Fresh);
-    let usable = status.has_host && status.install_build.is_some() && status.built_for == status.install_build;
-    if status.ready || (status.launcher_too_old && usable) {
-        return Ok(Some(PathBuf::from(status.host)));
+    let status = installer::status(Path::new(&account.game_path));
+    match status.install_build {
+        None => Err("This version of the game can't be played with the launcher yet.".into()),
+        Some(_) if status.has_host => Ok(Some(PathBuf::from(status.host))),
+        Some(build) => Err(format!("This launcher has no game for game version {build}: update the launcher.")),
     }
-    install_client(app, cfg, account).map(Some)
 }
 
 pub fn stop(running: &Running) {

@@ -409,7 +409,7 @@ function renderStatus(a) {
   const info = a && installs[a.game_path];
   const client = info && info.found ? info.version : "—";
   const st = a && !cfg?.host_program && runtimes[a.game_path];
-  const runtime = !st ? "" : ` · Runtime ${st.runtime || "—"}${st.runtime_latest && st.runtime !== st.runtime_latest ? ` (${st.runtime_latest} out)` : ""}`;
+  const runtime = !st ? "" : ` · Runtime ${st.runtime || "—"}`;
   $("#status-right").textContent = `Launcher ${paths?.version ?? ""} · Client ${client}${runtime} · ${IS_MAC ? "macOS" : /Windows/.test(navigator.userAgent) ? "Windows" : document.documentElement.classList.contains("deck") ? "Steam Deck" : "Linux"}`;
 }
 

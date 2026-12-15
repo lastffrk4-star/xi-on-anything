@@ -465,8 +465,6 @@ listen("game-state", ({ payload: p }) => {
     setError(p.message);
   }
 });
-// iOS: the game made on the phone before its first Play (ios_build.rs): translate, compile, link, sign
-listen("game-build-progress", ({ payload: p }) => busy("Making the game for this iPhone", p.detail, p.fraction ?? null));
 listen("update-progress", ({ payload: p }) => {
   const f = p.to_download ? p.downloaded / p.to_download : p.to_update ? p.updated / p.to_update : null;
   const line = p.to_check && p.checked < p.to_check ? "Checking files" : `${p.updated} of ${p.to_update} files`;
@@ -1554,13 +1552,11 @@ function renderSettings() {
       .map((s) => `<li><button class="grow" data-section="${s.id}"><span class="title">${esc(s.title)}${changed(s) ? ' <span class="changed-dot"></span>' : ""}</span><span class="sub">${esc(s.rows.filter((r) => !r.head).map((r) => r.label).join(", "))}</span></button><svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></li>`)
       .join("")}</ul>
     ${sections.some(changed) ? '<button class="secondary" data-act="reset-all" style="margin-top:12px">Reset all game settings</button>' : ""}
-    ${IOS ? `<h2>Game on this ${/iPad/.test(navigator.userAgent) ? "iPad" : "iPhone"}</h2><ul class="rows" id="signing-rows"><li><span class="grow"><span class="sub">…</span></span></li></ul>` : ""}
     <h2>About</h2>
     <ul class="rows">
       <li><a class="grow" href="https://github.com/ff-on-anything/xi-on-anything"><span class="title">XI on Anything</span><span class="sub">Launcher ${esc(about?.version || "")} · GitHub</span></a></li>
       <li><a class="grow" href="https://discord.gg/4vUKPgyvEp"><span class="title">Join the Discord</span><span class="sub">Questions, help and news</span></a></li>
     </ul>`;
-  if (IOS) renderSigning();
   // the phone's web view drops links to other sites: the system opens them
   box.querySelectorAll("a[href]").forEach((a) =>
     a.addEventListener("click", (e) => {
@@ -1573,56 +1569,6 @@ function renderSettings() {
     if (!(await ask("Put every game setting back to its default?", "Reset"))) return;
     for (const s of sections) for (const r of s.rows) if (!r.head && rowChanged(r)) await resetRow(r);
     renderSettings();
-  });
-}
-
-// iOS: the certificate the phone signs the game it makes with (iOS runs only signed code, of the app's
-// own team), and the game it made (made again on the next Play once cleared)
-async function renderSigning() {
-  const list = $("#signing-rows");
-  if (!list) return;
-  const s = await invoke("signing_status").catch((e) => ({ error: String(e) }));
-  const what = s.set
-    ? `${s.name} · team ${s.team}`
-    : s.not_needed
-      ? "Not needed in the simulator"
-      : s.error
-        ? `Doesn't open: ${s.error}`
-        : `None yet: add the .p12 of the Apple Account you installed this app with${s.app_team ? ` (team ${s.app_team})` : ""}`;
-  list.innerHTML = `
-    <li><button class="grow" data-act="cert"><span class="title">Signing certificate</span><span class="sub">${esc(what)}</span></button>
-      ${s.set ? '<button class="icon small" data-act="cert-remove" aria-label="Remove the certificate">✕</button>' : ""}</li>
-    <li><button class="grow" data-act="rebuild"><span class="title">Make the game again</span><span class="sub">On the next Play: after an app update, or if the game won't start</span></button></li>`;
-  $('[data-act="cert"]', list).addEventListener("click", importCertificate);
-  $('[data-act="cert-remove"]', list)?.addEventListener("click", async () => {
-    if (!(await ask("Remove the signing certificate from this app? The game it made stays; making it again needs one.", "Remove"))) return;
-    await invoke("signing_remove");
-    renderSigning();
-  });
-  $('[data-act="rebuild"]', list).addEventListener("click", async () => {
-    await invoke("game_build_clear").catch((e) => oops(String(e)));
-    toast("The game will be made again on the next Play.", { kind: "ok" });
-  });
-}
-async function importCertificate() {
-  const path = await invoke("pick_file", { extension: "p12" }).catch((e) => (oops(`The file picker didn't open: ${e}`), null));
-  if (!path) return;
-  const body = openSheet(`
-    <div class="sheet-head"><h1>Certificate password</h1><button class="chip" data-act="cancel">Cancel</button></div>
-    <p class="note">The password you gave the .p12 when you exported it (empty if it has none).</p>
-    <input type="password" id="cert-pass" autocomplete="off" style="width:100%">
-    <p class="note" id="cert-error" hidden></p>
-    <div class="sheet-actions"><button class="primary" data-act="ok">Add</button></div>`);
-  $('[data-act="cancel"]', body).addEventListener("click", closeSheet);
-  $('[data-act="ok"]', body).addEventListener("click", async () => {
-    try {
-      await invoke("signing_import", { path, password: $("#cert-pass").value });
-      closeSheet();
-      renderSigning();
-    } catch (e) {
-      $("#cert-error").textContent = String(e);
-      $("#cert-error").hidden = false;
-    }
   });
 }
 

@@ -1,9 +1,8 @@
-# Makes the Windows toolchain the launcher downloads to build the game (tools/make_win_toolchain.py)
-# and publishes it as a pre-release of this repository, win-toolchain-<id>. Run it by hand
-# (Actions > Windows toolchain > Run workflow) when llvm-mingw, SDL3, Python or the Python packages
-# should change; then set TOOLCHAIN in launcher/src-tauri/src/installer.rs to what the run's summary says, and
-# release the launcher. Launchers with the old TOOLCHAIN keep using the old pre-release: never delete
-# one that a released launcher names.
+# Makes the Windows toolchain CI builds the game with (tools/make_win_toolchain.py) and publishes it
+# as a pre-release of this repository, win-toolchain-<id>. Run it by hand (Actions > Windows
+# toolchain > Run workflow) when llvm-mingw, SDL3, Python or the Python packages should change;
+# then set WIN_TOOLCHAIN and WIN_TOOLCHAIN_SHA256 in game-libs.yml to what the run's summary says.
+# Launchers up to 0.4 download it too: never delete one that a released launcher names.
 #
 name: Windows toolchain
 
@@ -84,13 +83,10 @@ jobs:
           {
             echo "### Published $tag"
             echo
-            echo "Set TOOLCHAIN in launcher/src-tauri/src/installer.rs:"
+            echo "Set in .github/workflows/game-libs.yml:"
             echo
-            echo '```rust'
-            echo "const TOOLCHAIN: Toolchain = Toolchain {"
-            echo "    id: \"$ID\","
-            echo "    url: \"https://github.com/$PUBLIC_REPO/releases/download/$tag/$(basename "$ARCHIVE")\","
-            echo "    sha256: \"$SHA\","
-            echo "};"
+            echo '```yaml'
+            echo "  WIN_TOOLCHAIN: https://github.com/$PUBLIC_REPO/releases/download/$tag/$(basename "$ARCHIVE")"
+            echo "  WIN_TOOLCHAIN_SHA256: $SHA"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

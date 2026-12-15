@@ -1,6 +1,6 @@
 //! The game on Android, where it is part of the launcher's own app: xi-on-anything's GameActivity, in a
-//! process of its own (the app's manifest), started through its BuildActivity, which first makes the
-//! game's code from the player's install when that is not done yet (android/ in xi-on-anything).
+//! process of its own (the app's manifest), started through its BuildActivity. The APK carries the
+//! game for every game build (libgame_<build>.so); GameActivity loads the install's.
 //!
 //! The launcher hands over what host64 gets on a PC: the account's arguments (after GameActivity's
 //! own, which name the game folder, data folder and base registry in the app's storage) and its
@@ -13,6 +13,8 @@ use jni::JavaVM;
 const EXTRA_ARGS: &str = "com.rubymatrix.xionanything.ARGS";
 const EXTRA_ENV: &str = "com.rubymatrix.xionanything.ENV";
 const EXTRA_GAME: &str = "com.rubymatrix.xionanything.GAME";
+/// GameActivity.EXTRA_BUILD: the install's game build, whose libgame_<build>.so it loads.
+const EXTRA_BUILD: &str = "com.rubymatrix.xionanything.BUILD";
 /// Intent.FLAG_ACTIVITY_NEW_TASK: the context may be the application's rather than an activity
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 
@@ -40,6 +42,12 @@ pub fn external_files_dir() -> Option<std::path::PathBuf> {
 /// Starts the game (BuildActivity, then GameActivity) for the install in `game` (empty: the one
 /// in the app's own folder), with host64's arguments and environment.
 pub fn start(game: &str, args: &[String], env: &[(String, String)]) -> Result<(), String> {
+    let folder = if game.is_empty() {
+        external_files_dir().map(|d| d.join("FINAL FANTASY XI")).unwrap_or_default()
+    } else {
+        std::path::PathBuf::from(game)
+    };
+    let build = crate::gamever::host64_build(&folder)?.ok_or("This version of the game can't be played with the app yet.")?;
     let ctx = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.map_err(|e| format!("no Java VM: {e}"))?;
     let mut jenv = vm.attach_current_thread().map_err(|e| format!("cannot reach Java: {e}"))?;
@@ -74,6 +82,13 @@ pub fn start(game: &str, args: &[String], env: &[(String, String)]) -> Result<()
                 &[JValue::Object(&key), JValue::Object(&array)],
             )?;
         }
+        let (key, value) = (jenv.new_string(EXTRA_BUILD)?, jenv.new_string(&build)?);
+        jenv.call_method(
+            &intent,
+            "putExtra",
+            "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+            &[JValue::Object(&key), JValue::Object(&value)],
+        )?;
         if !game.is_empty() {
             let (key, value) = (jenv.new_string(EXTRA_GAME)?, jenv.new_string(game)?);
             jenv.call_method(
@@ -218,25 +233,6 @@ pub fn game_state(p: &serde_json::Value) {
 pub fn install_stopped() {
     HELD.store(false, Ordering::SeqCst);
     install_service("stop", "(Landroid/content/Context;)V", &[], None);
-}
-
-/// The game builds this app can make the game for (xi-on-anything's meta/builds.json, in the APK's
-/// assets as phone/recomp/meta): each one's label and FFXiMain.dll's SHA-256, oldest first. BuildActivity
-/// translates and compiles the install's own build on the phone; one not listed it refuses.
-pub fn playable_builds() -> Vec<(String, String)> {
-    // recomp/meta since xi-on-anything moved it; meta in bundles from before
-    let Some(bytes) = asset("phone/recomp/meta/builds.json").or_else(|| asset("phone/meta/builds.json")) else { return Vec::new() };
-    let Ok(meta) = serde_json::from_slice::<serde_json::Value>(&bytes) else { return Vec::new() };
-    let mut out: Vec<(String, String)> = meta["builds"]
-        .as_object()
-        .map(|b| {
-            b.iter()
-                .filter_map(|(label, v)| Some((label.clone(), v["FFXiMain.dll"]["sha256"].as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort();
-    out
 }
 
 /// The names in one of the APK's asset folders (AssetManager.list), files and folders alike.

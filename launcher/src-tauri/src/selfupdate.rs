@@ -16,13 +16,6 @@
 use tauri::AppHandle;
 use tauri_plugin_updater::UpdaterExt;
 
-/// "v1.2.3" or "1.2.3" as numbers; anything after a '-' or '+' is left out.
-pub(crate) fn numbers(v: &str) -> Option<Vec<u64>> {
-    let v = v.trim_start_matches('v');
-    let core = v.split(['-', '+']).next()?;
-    core.split('.').map(|n| n.parse().ok()).collect()
-}
-
 /// The latest release's tag ("v1.2.3") when it is newer than this launcher, else None. None too in
 /// a development run, or when GitHub cannot be reached.
 pub async fn check(app: &AppHandle) -> Option<String> {
@@ -61,18 +54,4 @@ pub async fn install(app: &AppHandle, progress: impl Fn(String)) -> Result<(), S
         )
         .await
         .map_err(|e| format!("Updating the launcher: {e}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::numbers;
-
-    #[test]
-    fn versions_compare_by_number() {
-        assert!(numbers("v0.10.0") > numbers("0.9.3"));
-        assert!(numbers("v1.0.0") > numbers("0.99.99"));
-        assert_eq!(numbers("v0.2.0"), numbers("0.2.0"));
-        assert_eq!(numbers("v0.2.0-beta"), numbers("0.2.0"));
-        assert_eq!(numbers("v0.x"), None);
-    }
 }

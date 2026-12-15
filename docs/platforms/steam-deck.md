@@ -26,20 +26,18 @@ controller. Works on the LCD and OLED Decks. SteamOS has what it needs (glibc 2.
    does. On-screen keyboard in Desktop Mode: Steam + X.
 4. Double-click **Return to Gaming Mode** on the desktop.
 
-Nothing else to install: the launcher fetches its compiler (zig) and the prebuilt rest of the client
-itself. No `sudo`, no read-only filesystem changes, and SteamOS updates leave it in place.
+Nothing else to install: the launcher carries the game for every supported game version. No `sudo`, no read-only filesystem changes, and SteamOS updates leave it in place.
 
 ## First run (Game Mode)
 
 1. **Library**, then the **Non-Steam** tab, then **XI on Anything**, then **Play**.
 2. Pick your game folder. The launcher lists the installs it found in your home folder, on SD cards
    and in Proton prefixes.
-3. Sign in to your server and let it build. It translates the game from your files, which takes a
-   while, once per game update. Keep the Deck plugged in.
+3. Sign in to your server and let it download the game, once per game update.
 4. It starts the game full screen.
 
-After that, **Play** starts the game. The launcher updates itself and rebuilds when your server
-hands out a new game version.
+After that, **Play** starts the game. The launcher updates itself and downloads the game again when
+your server hands out a new game version.
 
 ## Controls
 

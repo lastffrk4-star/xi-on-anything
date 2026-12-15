@@ -20,8 +20,8 @@ The main platform: the game recompiled to arm64 and drawn with Metal. No Wine, n
 
    It downloads the latest launcher, checks it against the release's checksums, installs
    **XI on Mac.app** into `/Applications` (`~/Applications` if that isn't writable) and opens it.
-2. In the launcher, sign in and point it at your game folder. It builds the game from your files
-   (a few minutes the first time) and keeps itself and the game up to date.
+2. In the launcher, sign in and point it at your game folder. The launcher carries the game for
+   every supported game version and keeps itself up to date.
 3. Play from the launcher.
 
 The app has no Apple Developer ID signature yet, so macOS blocks a copy downloaded in a browser.

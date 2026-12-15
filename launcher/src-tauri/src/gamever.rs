@@ -44,6 +44,11 @@ pub fn host64_build(game_path: &Path) -> Result<Option<String>, String> {
     Ok(builds().into_iter().find(|b| b.sha256 == sha).map(|b| b.date))
 }
 
+/// The newest build label host64 knows.
+pub fn newest_build() -> Option<String> {
+    builds().into_iter().map(|b| b.date).max()
+}
+
 /// What the install holds: the provider's reading of its version files when it has one, else what
 /// host64 knows FFXiMain.dll as.
 pub fn installed_version(game_path: &Path) -> Option<String> {

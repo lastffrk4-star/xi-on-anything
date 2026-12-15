@@ -414,12 +414,10 @@ function renderSummary() {
     renderClient();
   }
 }
-// the client (host64, built for this account's game) and its Install / Rebuild
+// the client (host64, made for this account's game), which the launcher carries
 async function renderClient() {
   const d = draft;
   const client = $("#client-found");
-  const button = $("#install-client");
-  button.hidden = true;
   const path = d.game_path;
   if (!path) return say(client, "dot-bad", "Choose the game's files first.");
   if (cfg.host_program) return say(client, "dot-ok", "Your own (Settings › Advanced)");
@@ -428,29 +426,9 @@ async function renderClient() {
   if (draft !== d || d.game_path !== path || !st) return;
   runtimes[path] = st;
   if (!st.install_build) say(client, "dot-warn", "This version of the game can't be played with the launcher yet.");
-  else if (st.ready) say(client, "dot-ok", `Ready (${st.runtime || "?"})`);
-  else if (st.has_host && st.built_for !== st.install_build) say(client, "dot-warn", "Gets rebuilt for this version of the game at the next Play");
-  else if (st.has_host && st.launcher_too_old) say(client, "dot-warn", `${st.runtime_latest} is out: update the launcher to get it`);
-  else if (st.has_host) say(client, "dot-warn", `${st.runtime || "This one"} is built; ${st.runtime_latest} is out`);
-  else say(client, "dot-bad", "Not installed yet: signing in installs it, or install it now.");
-  const saved = cfg.accounts.find((a) => a.id === d.id);
-  button.hidden = !st.install_build || !saved || saved.game_path !== path;
-  button.textContent = st.has_host && st.built_for === st.install_build ? "Rebuild" : "Install";
+  else if (st.has_host) say(client, "dot-ok", `Ready (${st.runtime || "?"})`);
+  else say(client, "dot-warn", "This launcher has no game for this version: update the launcher.");
 }
-$("#install-client").addEventListener("click", async () => {
-  const id = draft.id;
-  closeSheet();
-  setError("");
-  busy("Installing the client", "");
-  try {
-    await invoke("install_client", { accountId: id });
-  } catch (err) {
-    setError(String(err));
-  }
-  phase = "select";
-  render();
-  refreshInstall(account());
-});
 // the account's place among the cards, moved at once (not with Save)
 function renderEditOrder() {
   const i = cfg.accounts.findIndex((a) => a.id === draft?.id);

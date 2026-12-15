@@ -74,13 +74,10 @@ scripts/ios-build.sh sim                   # the simulator's app
 scripts/ios-build.sh device <team id>      # a device's app, signed by Xcode
 ```
 
-They need an xi-on-anything checkout (`XI_ROOT`, default `../ffxi-pc/xi-on-anything`) with its iOS
-toolchain built once: `tools/build_ios_deps.sh` (LLVM, CPython and capstone for iOS, an hour or
-so). The script then runs its `tools/build_ios.py toolchain`, and the Xcode project's "Bundle the
-game toolchain" phase (`scripts/ios-bundle.sh`) copies Python, the kit and capstone into the app.
-A test on a device no one is tapping: launch it with `XI_AUTOPLAY_PASSWORD` (Play at start) and
-`XI_BUILD_UNSIGNED` (no certificate: the library is left unsigned for a Mac to sign); errors go to
-`launcher.log` in the app's data folder.
+`XI_GAMES` names a folder of `tools/prebuilt_game.py` iOS archives (game-libs' `game-apple`
+artifact); the Xcode project's "Bundle the game" phase (`scripts/ios-bundle.sh`) puts each in the
+app's Frameworks. A test on a device no one is tapping: launch it with `XI_AUTOPLAY_PASSWORD`
+(Play at start); errors go to `launcher.log` in the app's data folder.
 
 ## Releasing
 
@@ -105,9 +102,13 @@ phone app refuses an update signed with another.
 A release can link an account provider: set the repository variables `PROVIDER_REPO` (`owner/name`, private) and
 `PROVIDER_REF` (a tag or commit; empty means its default branch), and the secret `PROVIDER_TOKEN`
 (read access to that repository). Each build runs that repository's `tools/package.py --target <triple> --out <dir>`
-and builds with `XI_PROVIDER=<dir>`. The iOS job caches the game toolchain (LLVM, CPython; about an
-hour the first time).
+and builds with `XI_PROVIDER=<dir>`.
 
-On Windows the launcher builds the game with a toolchain it downloads
-(`tools/make_win_toolchain.py`, published by `.github/workflows/windows-toolchain.yml` as a
-`win-toolchain-<id>` pre-release; `TOOLCHAIN` in `src-tauri/src/installer.rs` names the one to use).
+The launcher builds and downloads no game. Each release runs `.github/workflows/game-libs.yml`, which
+builds every game build in the private `xi-game-dlls` repository for each platform
+(`tools/prebuilt_game.py`), and every launcher carries its platform's set:
+
+- desktops: `games/<build>/` in the bundle's resources (`src-tauri/src/installer.rs`);
+  `XI_GAMES_DIR` points a launcher at another folder of them
+- Android: `libgame_<build>.so` in the APK (`GameActivity`)
+- iOS: `XIGame-<build>.dylib` in the app's Frameworks (`src-tauri/src/ios_game.rs`)

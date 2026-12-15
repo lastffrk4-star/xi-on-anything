@@ -39,7 +39,8 @@ rm -f "$bundle"/*.AppImage
 # Tauri makes the AppDir; the packing is done here, always the same way (under emulation Tauri's own
 # linuxdeploy run fails where the same run by hand does not), with what linuxdeploy leaves to the
 # system but a minimal one may lack (fribidi: no SteamOS promise) carried along
-cargo tauri build --bundles appimage ${XI_VERBOSE:+-v} || true
+# XI_TAURI_CONFIG: a config to merge, relative to src-tauri (the release adds the game with one)
+cargo tauri build --bundles appimage ${XI_VERBOSE:+-v} ${XI_TAURI_CONFIG:+--config "$XI_TAURI_CONFIG"} || true
 appdir=$(ls -d "$bundle"/*.AppDir | head -1)
 [ -d "$appdir" ] || { echo "no AppDir: the build itself failed" >&2; exit 1; }
 tools # Tauri deletes a linuxdeploy that failed

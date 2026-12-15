@@ -230,7 +230,7 @@
 				F14E2945343F1A087E1F0AF3 /* Sources */,
 				E89F57D35F792BA2DDE4DCBB /* Resources */,
 				651AD63EF839931F8A77A6F5 /* Frameworks */,
-				FBC0A2AB3EBF498A6BACFC48 /* Bundle the game toolchain */,
+				FBC0A2AB3EBF498A6BACFC48 /* Bundle the game */,
 			);
 			buildRules = (
 			);
@@ -308,7 +308,7 @@
 			shellPath = /bin/sh;
 			shellScript = "if [ -n \"${XI_PREBUILT_RUST:-}\" ]; then exit 0; fi; cargo tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths \"${FRAMEWORK_SEARCH_PATHS:?}\" --header-search-paths \"${HEADER_SEARCH_PATHS:?}\" --gcc-preprocessor-definitions \"${GCC_PREPROCESSOR_DEFINITIONS:-}\" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}";
 		};
-		FBC0A2AB3EBF498A6BACFC48 /* Bundle the game toolchain */ = {
+		FBC0A2AB3EBF498A6BACFC48 /* Bundle the game */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -318,7 +318,7 @@
 			);
 			inputPaths = (
 			);
-			name = "Bundle the game toolchain";
+			name = "Bundle the game";
 			outputFileListPaths = (
 			);
 			outputPaths = (

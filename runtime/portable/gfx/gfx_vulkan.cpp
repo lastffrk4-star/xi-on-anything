@@ -3670,6 +3670,17 @@ float gfx_fx_get(const char *key)
 	(void)key;
 	return 0;
 }
+// gfx.h's settings and frame dump, which gfx_fx.c holds on the desktops.
+// Android draws one cascade a frame and dumps no frames.
+int gfx_shadow_multi;
+int gfx_dump_every;
+uint64_t gfx_dump_written, gfx_dump_dropped;
+void (*gfx_dump_flush)(int ms);
+void gfx_fx_default(const char *key, float v)
+{
+	(void)key;
+	(void)v;
+}
 #if defined(FFXI_ANDROID_VULKAN) && defined(FFXI_RENDER_WORKER_BUILD)
 // gfx_fx_get is always 0 here and gfx_fx_set does nothing, so the render worker
 // may answer gfx_fx_get itself (gfx_worker.cpp).

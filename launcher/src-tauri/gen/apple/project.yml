@@ -96,5 +96,5 @@ targets:
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
     postBuildScripts:
       - script: '"${SRCROOT}/../../../scripts/ios-bundle.sh"'
-        name: Bundle the game toolchain
+        name: Bundle the game
         basedOnDependencyAnalysis: false
