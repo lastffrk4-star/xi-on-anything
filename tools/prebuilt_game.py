@@ -92,6 +92,7 @@ def build_one(a, game):
         return {'XIGame.dylib': lib}
     if platform == 'windows-x64':
         win = os.path.join(out, 'mingw')
+        shutil.rmtree(win, ignore_errors=True)
         tool('build_mingw.py', 'host64', '--out', win)
         # obj/ and the like stay behind: only the files beside host64.exe
         files = {n: os.path.join(win, n) for n in os.listdir(win)
@@ -112,6 +113,8 @@ def build(a):
     known = buildinfo.known()
     labels = sorted(d for d in os.listdir(a.dlls) if not d.startswith('.')
                     and os.path.isdir(os.path.join(a.dlls, d)))
+    if not labels:
+        raise SystemExit('no game builds in ' + a.dlls)
     unknown = [d for d in labels if d not in known]
     if unknown:
         raise SystemExit('not in recomp/meta/builds.json: ' +
@@ -124,7 +127,7 @@ def build(a):
     for label in labels:
         files = build_one(a, os.path.abspath(os.path.join(a.dlls, label)))
         info = os.path.join(ROOT, 'build', 'game.json')
-        with open(info, 'w') as f:
+        with open(info, 'w', encoding='utf-8') as f:
             json.dump({'build': label, 'platform': a.platform,
                        'runtime': buildinfo.runtime()}, f, indent=1)
         files['game.json'] = info

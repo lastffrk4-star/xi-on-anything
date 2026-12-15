@@ -89,20 +89,32 @@ def game_libraries(directory, games):
     """
     found = {}
     if (directory / 'libgame.so').is_file():
-        found[buildinfo.runtime()['build']] = directory / 'libgame.so'
+        build = buildinfo.runtime()['build']
+        if not build:
+            raise RuntimeError('libgame.so present but no game build chosen: '
+                               'run tools/prepare.py first')
+        found[build] = directory / 'libgame.so'
     if games:
+        archives = sorted(games.glob('xi-game-*-android-arm64.tar.gz'))
+        if not archives:
+            raise RuntimeError(f'no Android game archives in {games}')
         unpacked = directory / 'games'
         shutil.rmtree(unpacked, ignore_errors=True)
-        for archive in sorted(games.glob('xi-game-*-android-arm64.tar.gz')):
+        for archive in archives:
             with tarfile.open(archive) as t:
-                label = json.load(t.extractfile('game.json'))['build']
+                info = t.extractfile('game.json')
+                library = t.extractfile('libgame.so')
+                if info is None or library is None:
+                    raise RuntimeError(
+                        f'{archive}: no game.json or libgame.so in it')
+                label = json.load(info)['build']
+                if label not in buildinfo.known():
+                    raise RuntimeError(f'{archive}: unknown build {label}')
                 lib = unpacked / label / 'libgame.so'
                 lib.parent.mkdir(parents=True)
                 with open(lib, 'wb') as f:
-                    shutil.copyfileobj(t.extractfile('libgame.so'), f)
+                    shutil.copyfileobj(library, f)
             found[label] = lib
-        if not found:
-            raise RuntimeError(f'no Android game archives in {games}')
     return {f"libgame_{label.replace('-', '_')}.so": lib
             for label, lib in sorted(found.items())}
 
