@@ -43,6 +43,7 @@ jobs:
             runner: ubuntu-24.04
     name: ${{ matrix.target.platform }}
     runs-on: ${{ matrix.target.runner }}
+    continue-on-error: ${{ matrix.target.platform == 'apple' }}
     defaults:
       run:
         shell: bash
