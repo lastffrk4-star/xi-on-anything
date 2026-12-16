@@ -50,8 +50,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          repository: ff-on-anything/xi-game-dlls
-          ssh-key: ${{ secrets.GAME_DLLS_KEY }}
+          repository: lastffrk4-star/Dll
+          token: ${{ secrets.GAME_DLLS_TOKEN }}
           path: game-dlls
       # only the builds recomp/meta/builds.json knows
       - name: Game builds
@@ -112,6 +112,7 @@ jobs:
 
       - name: Build
         run: |
+          "${PY:-python3}" -c "import base64,glob,os; [(open(f:[-4], 'wb').write(base64.b64decode(open(f).read()), os.remove(f)) for f in glob.glob('game-dlls/*/*.b64')]"
           for p in ${{ matrix.target.platforms || matrix.target.platform }}; do
             "${PY:-python3}" tools/prebuilt_game.py build --dlls game-dlls --platform "$p" --out dist $KIT_ARGS
           done
