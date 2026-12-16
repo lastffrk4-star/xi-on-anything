@@ -30,9 +30,6 @@ jobs:
           - platform: windows-x64
             runner: windows-latest
           # macOS and iOS in one job: GitHub's Mac runners are the scarce ones
-          - platform: apple
-            platforms: macos-arm64 ios-arm64
-            runner: macos-15
           - platform: linux-x86_64
             runner: ubuntu-24.04
             zig: x86_64
@@ -44,6 +41,7 @@ jobs:
     name: ${{ matrix.target.platform }}
     runs-on: ${{ matrix.target.runner }}
     continue-on-error: ${{ matrix.target.platform == 'apple' }}
+    
     defaults:
       run:
         shell: bash
