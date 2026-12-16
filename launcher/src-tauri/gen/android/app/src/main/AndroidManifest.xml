@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A game folder used where it is on shared storage (Game tab, "A folder on this phone"):
+         the game reads its DATs as files, which Android only allows with all-files access.
+         Asked for in the folder sheet, never at first run. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="true" />
 
     <!-- AndroidTV support -->

@@ -947,7 +947,7 @@ async function drawDats(d, box) {
 // The game's copies on this phone (cfg.installs, config.rs Install): Square Enix's, kept up to date; a private server's client from a mirror (installs.rs); one copied from an SD card,
 // a USB drive or the phone's storage (FolderCopy.kt); or one already in this app's storage, used where
 // it is. An account plays one by its folder. Those the launcher made it can delete; others it forgets.
-const SOURCE_NAMES = { squareenix: "From Square Enix", mirror: "From a mirror", device: "Copied from a folder", folder: "In this app's storage" };
+const SOURCE_NAMES = { squareenix: "From Square Enix", mirror: "From a mirror", device: "Copied from a folder", folder: "Used where it is" };
 let job = null; // a mirror's or a folder's install under way: { id, kind: mirror | device, progress, fresh }
 
 // a mirror's install named after what it fetches: client.zip on example.com is "client (example.com)"
@@ -1074,7 +1074,7 @@ function openAddInstall(after, back) {
         : ["device", "An SD card, USB drive or phone storage", "A FINAL FANTASY XI folder you have: copied into this app, where the game can read it"],
       IOS
         ? ["folder", "Put in with Finder or Files", "A FINAL FANTASY XI folder copied into this app's own folder (Finder: your iPhone > Files > XI on Anything; or the Files app): used where it is, no second copy"]
-        : ["folder", "Already in this app's storage", "A game folder copied into Android/data/…/files with a file manager or over USB: used where it is"],
+        : ["folder", "A folder on this phone", "A FINAL FANTASY XI folder already on the phone's storage (or in this app's storage): used where it is, no copy. Android asks for all-files access first"],
     ];
     $("#add-inst", body).innerHTML = `
       <div class="sheet-head"><h1>Add an install</h1>${back ? '<button class="chip" data-act="back">Back</button>' : '<button class="chip" data-act="cancel">Cancel</button>'}</div>
@@ -1116,10 +1116,17 @@ function openAddInstall(after, back) {
       if (from === "mirror" && !/^https?:\/\/\S+$/i.test(url)) return fail("Enter the mirror's web address, starting https://");
       const id = installId();
       if (from === "folder") {
-        return askFolder("The game's folder", "The FINAL FANTASY XI folder, holding FFXiMain.dll.", filesDir(), async (dir) => {
-          const info = await refreshInstall(dir);
-          if (!info?.found) return oops(`No FFXiMain.dll in ${dir}.`);
-          const inst = { id, name: name || placeName(dir).split(" · ").pop(), source: "folder", origin: "", path: dir, owned: false };
+        return askFolder("The game's folder", "The FINAL FANTASY XI folder, holding FFXiMain.dll (or a folder holding it). It is used where it is.", "/storage/emulated/0", async (dir) => {
+          // the folder itself, or one holding the game a few levels down
+          const candidates = [dir, `${dir}/FINAL FANTASY XI`, `${dir}/SquareEnix/FINAL FANTASY XI`, `${dir}/PlayOnline/SquareEnix/FINAL FANTASY XI`];
+          let game = null;
+          for (const c of candidates) {
+            const info = await refreshInstall(c);
+            if (info?.found) { game = c; break; }
+          }
+          if (!game) return oops(`No FFXiMain.dll in ${dir}. If Android has not allowed all-files access yet, allow it and pick again.`);
+          if (cfg.installs.some((i) => samePath(i.path, game))) return oops("That folder is already in the list.");
+          const inst = { id, name: name || placeName(game).split(" · ").pop(), source: "folder", origin: "", path: game, owned: false };
           cfg.installs.push(inst);
           await save();
           after ? after(inst) : render();
@@ -1288,7 +1295,8 @@ function askFolder(title, note, value, done, cancel) {
     <div class="chips" style="margin-top:4px">${filesDir() ? `<button class="chip" data-root="${esc(filesDir())}">This app's storage</button>` : ""}<button class="chip" data-root="/storage/emulated/0">Phone storage</button></div>
     <label class="field"><span>Folder</span><input id="folder-path" class="mono" autocapitalize="off" autocorrect="off"></label>
     <ul class="rows" id="folder-list"></ul>
-    <div class="sheet-actions"><button class="primary" id="folder-ok">Use this folder</button></div>`);
+    <div class="sheet-actions"><button class="primary" id="folder-ok">Use this folder</button><button class="secondary" id="folder-access">Allow all-files access</button></div>
+    <p class="note">Folders outside this app's storage need Android's all-files access. Allow it, come back, and tap Phone storage again.</p>`);
   const input = $("#folder-path", body), list = $("#folder-list", body);
   const go = async (path) => {
     try {
@@ -1305,12 +1313,16 @@ function askFolder(title, note, value, done, cancel) {
       input.value = path;
       list.innerHTML = "";
       const why = /ermission|denied/i.test(String(e))
-        ? "Android does not let this app read that folder. Copy it into this app's storage (Android/data/com.rubymatrix.xionanything/files) with a file manager or over USB."
+        ? "Android does not let this app read that folder yet. Tap Allow all-files access, allow it, then tap Phone storage again."
         : String(e);
       toast(why, { kind: "error", key: "folder" });
     }
   };
   body.querySelectorAll("[data-root]").forEach((b) => b.addEventListener("click", () => go(b.dataset.root)));
+  $("#folder-access", body)?.addEventListener("click", async () => {
+    if (await invoke("all_files_access").catch(() => false)) return toast("All-files access is already allowed.", { kind: "ok" });
+    await invoke("request_all_files_access").catch((e) => oops(String(e)));
+  });
   input.addEventListener("change", () => go(input.value.trim()));
   $('[data-act="back"]', body)?.addEventListener("click", cancel);
   $("#folder-ok", body).addEventListener("click", () => {

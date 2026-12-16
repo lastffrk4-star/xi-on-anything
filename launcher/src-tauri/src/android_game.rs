@@ -167,6 +167,32 @@ pub fn folder_copy(dest: &str, status: &str, cancel: &str) -> Result<(), String>
     )
 }
 
+/// Whether the app may read a game folder where it is on shared storage (FolderCopy.kt).
+pub fn all_files_access() -> bool {
+    let ctx = ndk_context::android_context();
+    let Ok(vm) = (unsafe { JavaVM::from_raw(ctx.vm().cast()) }) else { return false };
+    let Ok(mut jenv) = vm.attach_current_thread() else { return false };
+    let context = unsafe { JObject::from_raw(ctx.context().cast()) };
+    let r = (|| -> jni::errors::Result<bool> {
+        let package = jenv.call_method(&context, "getPackageName", "()Ljava/lang/String;", &[])?.l()?;
+        let package: String = jenv.get_string(&package.into())?.into();
+        let loader = jenv.call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = jenv.new_string(format!("{package}.FolderCopy"))?;
+        let class = jenv.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        let class = jni::objects::JClass::from(class);
+        jenv.call_static_method(&class, "hasAllFilesAccess", "(Landroid/content/Context;)Z", &[JValue::Object(&context)])?.z()
+    })();
+    if r.is_err() && jenv.exception_check().unwrap_or(false) {
+        let _ = jenv.exception_clear();
+    }
+    r.unwrap_or(false)
+}
+
+/// Android's all-files-access settings page for this app (FolderCopy.kt).
+pub fn request_all_files_access() -> Result<(), String> {
+    kotlin_static("FolderCopy", "requestAllFilesAccess", "(Landroid/content/Context;)V", &[], None)
+}
+
 pub fn install_started(title: &str, text: &str) {
     if !AUTO.load(Ordering::SeqCst) {
         HELD.store(true, Ordering::SeqCst);

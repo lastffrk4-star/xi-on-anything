@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.net.Uri as AndroidUri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
+import android.provider.Settings
 import org.json.JSONObject
 import java.io.File
 
@@ -74,6 +78,29 @@ class FolderCopy : Activity() {
         .putExtra(DEST, dest).putExtra(STATUS, status).putExtra(CANCEL, cancel)
       if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       context.startActivity(intent)
+    }
+
+    /** Whether the app may read a game folder where it is on shared storage. */
+    @JvmStatic
+    fun hasAllFilesAccess(context: Context): Boolean =
+      Build.VERSION.SDK_INT < 30 || Environment.isExternalStorageManager()
+
+    /** Android's all-files-access settings page for this app. */
+    @JvmStatic
+    fun requestAllFilesAccess(context: Context) {
+      if (hasAllFilesAccess(context)) return
+      val intent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        AndroidUri.parse("package:${context.packageName}"),
+      )
+      if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      try {
+        context.startActivity(intent)
+      } catch (e: Exception) {
+        val fallback = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+        if (context !is Activity) fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(fallback)
+      }
     }
 
     private var folder = ""

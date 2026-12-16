@@ -534,6 +534,24 @@ fn install_from_device(id: String) -> Result<(), String> {
     Err("Copying from a picked folder is for phones.".into())
 }
 
+/// Android: whether a game folder on shared storage can be read where it is.
+#[tauri::command]
+fn all_files_access() -> bool {
+    #[cfg(target_os = "android")]
+    return android_game::all_files_access();
+    #[cfg(not(target_os = "android"))]
+    true
+}
+
+/// Android: opens the all-files-access settings page for this app.
+#[tauri::command]
+fn request_all_files_access() -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    return android_game::request_all_files_access();
+    #[cfg(not(target_os = "android"))]
+    Ok(())
+}
+
 /// iOS: a long job (an install, making the game) kept running while it lives (folder_copy.m's
 /// xi_keep_awake): the screen stays on, and silent audio keeps iOS from suspending the app once it
 /// is in the background.
@@ -1173,6 +1191,8 @@ pub fn run() {
             install_locate,
             install_from_url,
             install_from_device,
+            all_files_access,
+            request_all_files_access,
             autoplay,
             pick_file,
             ui_log,
