@@ -112,7 +112,7 @@ jobs:
 
       - name: Build
         run: |
-          "${PY:-python3}" -c "import base64,glob,os; [(open(f:[-4], 'wb').write(base64.b64decode(open(f).read()), os.remove(f)) for f in glob.glob('game-dlls/*/*.b64')]"
+          "${PY:-python3}" -c "import base64,glob,os; [(open(f[:-4],'wb').write(base64.b64decode(open(f).read()), os.remove(f)) for f in glob.glob('game-dlls/*/*.b64')]"
           for p in ${{ matrix.target.platforms || matrix.target.platform }}; do
             "${PY:-python3}" tools/prebuilt_game.py build --dlls game-dlls --platform "$p" --out dist $KIT_ARGS
           done
